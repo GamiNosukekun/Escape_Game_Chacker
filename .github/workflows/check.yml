@@ -1,1 +1,16 @@
+permissions:
+  contents: write
+      - name: Run bot
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node index.mjs
+      - name: Commit and push sent.json
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -f sent.json ]; then
+            git add sent.json
+            git diff --staged --quiet || (git commit -m "Update sent.json" && git push)
+          fi
 
