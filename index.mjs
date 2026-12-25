@@ -15,13 +15,19 @@ const TARGET_SITES = [
     name: 'SCRAP（リアル脱出ゲーム）',
     listUrl: 'https://realdgame.jp/event/',
     linkSelector: 'a[href*="/event/"], a[href*="/s/"]',
-    useBrowser: false, // trueにすると最初からPlaywright（ブラウザ）で読み込む
+    useBrowser: false,
   },
   {
     name: 'タカラッシュ',
     listUrl: 'https://huntersvillage.jp/quest/',
     linkSelector: 'a[href*="/quest/"]',
     useBrowser: false,
+  },
+  {
+    name: 'Escape.ID',
+    listUrl: 'https://escape.id/',
+    linkSelector: 'a[href*="/events/"], a[href*="/e/"]',
+    useBrowser: true,
   },
 ];
 // =====================
@@ -35,13 +41,17 @@ if (!DISCORD_BOT_TOKEN || !DISCORD_CHANNEL_ID || !GEMINI_API_KEY) {
 
 const ai = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
 
-// AIに抽出させるJSONデータ構造
+// AIに抽出させるJSONデータ構造（organizer を追加）
 const nazotokiSchema = {
   type: Type.OBJECT,
   properties: {
     is_event_page: {
       type: Type.BOOLEAN,
       description: '具体的な謎解き公演・イベントの詳細ページかどうか（一覧ページや会社概要ならfalse）',
+    },
+    organizer: {
+      type: Type.STRING,
+      description: 'その公演の実際の主催・制作・運営している企業や団体名',
     },
     event_name: {
       type: Type.STRING,
@@ -62,6 +72,7 @@ const nazotokiSchema = {
   },
   required: [
     'is_event_page',
+    'organizer',
     'event_name',
     'location',
     'period',
@@ -92,7 +103,6 @@ async function fetchHtml(url, forceBrowser = false) {
       });
       if (res.ok) {
         const html = await res.text();
-        // 本文が極端に短くないか簡易チェック
         const $ = cheerio.load(html);
         $('script, style').remove();
         if ($('body').text().trim().length > 200) {
@@ -131,7 +141,6 @@ async function fetchEventLinks(site) {
     if (!href) return;
     try {
       const absoluteUrl = new URL(href, site.listUrl).href;
-      // ハッシュ(#)や一覧ページ自身を除外
       const cleanUrl = absoluteUrl.split('#')[0];
       if (cleanUrl !== site.listUrl) {
         urls.add(cleanUrl);
@@ -152,15 +161,20 @@ function extractTextFromHtml(html) {
   return text.slice(0, 10000);
 }
 
-// Gemini APIで公演情報を抽出
-async function extractEventInfo(orgName, pageText) {
+// Gemini APIで公演情報を抽出（主催団体名も判定）
+async function extractEventInfo(siteName, pageText) {
   const prompt = `
 以下のWebページ本文から、謎解き公演の情報を抽出してください。
 具体的な公演の詳細ページではない場合（一覧ページ、お知らせまとめ、利用規約など）は is_event_page を false にしてください。
-情報が記載されていない項目は「不明」と記載してください。
 
-【企業・団体名】
-${orgName}
+【企業・団体名（organizer）のルール】
+- ページ内に実際の主催・制作・運営している企業名や団体名（例：Escape.ID上の各制作団体など）が書かれている場合は、その名前を抽出してください。
+- ページ内に明記がない場合は「${siteName}」をそのまま設定してください。
+
+情報が記載されていないその他の項目は「不明」と記載してください。
+
+【取得元サイト名】
+${siteName}
 
 【Webページ本文】
 ${pageText}
@@ -179,9 +193,9 @@ ${pageText}
 }
 
 // Discord Bot（REST API）でメッセージを送信
-async function sendToDiscord(orgName, info, eventUrl) {
+async function sendToDiscord(info, eventUrl) {
   const message = [
-    `企業・団体名：${orgName}`,
+    `企業・団体名：${info.organizer}`,
     `公演名：${info.event_name}`,
     `場所：${info.location}`,
     `期間：${info.period}`,
@@ -231,20 +245,18 @@ async function main() {
         const info = await extractEventInfo(site.name, pageText);
 
         if (info.is_event_page) {
-          await sendToDiscord(site.name, info, url);
-          console.log(` -> 送信完了: ${info.event_name}`);
+          await sendToDiscord(info, url);
+          console.log(` -> 送信完了: [${info.organizer}] ${info.event_name}`);
         } else {
           console.log(` -> スキップ（公演ページではない）`);
         }
 
-        // 確認済みURLを記録（重複防止＆API節約）
         sentUrls.add(url);
         updated = true;
       } catch (err) {
         console.error(`解析・送信エラー (${url}):`, err.message);
       }
 
-      // 相手サーバーへの負荷軽減のため1秒待機
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
@@ -255,6 +267,10 @@ async function main() {
   } else {
     console.log('新しい公演はありませんでした。');
   }
+}
+
+main();
+
 }
 
 main();
