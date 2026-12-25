@@ -4,7 +4,8 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { chromium } from 'playwright';
 
 // ===== 設定エリア =====
-const DISCORD_WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
+const DISCORD_BOT_TOKEN = process.env.DISCORD_BOT_TOKEN;
+const DISCORD_CHANNEL_ID = process.env.DISCORD_CHANNEL_ID;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const SENT_FILE = './sent.json';
 
@@ -25,8 +26,10 @@ const TARGET_SITES = [
 ];
 // =====================
 
-if (!DISCORD_WEBHOOK_URL || !GEMINI_API_KEY) {
-  console.error('エラー: 環境変数 DISCORD_WEBHOOK_URL または GEMINI_API_KEY が設定されていません。');
+if (!DISCORD_BOT_TOKEN || !DISCORD_CHANNEL_ID || !GEMINI_API_KEY) {
+  console.error(
+    'エラー: 環境変数 DISCORD_BOT_TOKEN、DISCORD_CHANNEL_ID、または GEMINI_API_KEY が設定されていません。'
+  );
   process.exit(1);
 }
 
@@ -175,7 +178,7 @@ ${pageText}
   return JSON.parse(response.text);
 }
 
-// Discord Webhookへ送信
+// Discord Bot（REST API）でメッセージを送信
 async function sendToDiscord(orgName, info, eventUrl) {
   const message = [
     `企業・団体名：${orgName}`,
@@ -186,14 +189,21 @@ async function sendToDiscord(orgName, info, eventUrl) {
     `URL：${eventUrl}`,
   ].join('\n');
 
-  const res = await fetch(DISCORD_WEBHOOK_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: message }),
-  });
+  const res = await fetch(
+    `https://discord.com/api/v10/channels/${DISCORD_CHANNEL_ID}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ content: message }),
+    }
+  );
 
   if (!res.ok) {
-    console.error(`Discord送信エラー (${res.status}): ${eventUrl}`);
+    const errorText = await res.text();
+    console.error(`Discord送信エラー (${res.status}): ${errorText}`);
   }
 }
 
@@ -248,3 +258,4 @@ async function main() {
 }
 
 main();
+
